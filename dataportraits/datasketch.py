@@ -36,6 +36,8 @@ def check_chain(membership_tests, index, step, accumulator):
         is_member = membership_tests[index][0]
         if is_member:
             accumulator.append(index)
+        else:
+            return accumulator
         index += step
     return accumulator
 
