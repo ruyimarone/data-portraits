@@ -193,6 +193,7 @@ class RedisBFSketch:
             doc_report = {
                 'idx' : doc_num,
                 'doc' : original_document,
+                'width' : self.width,
                 'segments' : [],
                 'is_member' : [],
                 'chains' : [],
