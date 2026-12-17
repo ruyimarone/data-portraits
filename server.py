@@ -1,5 +1,5 @@
 import os
-from flask import Flask, jsonify, send_from_directory, request, escape, render_template
+from flask import Flask, jsonify, send_from_directory, request, render_template
 import dataportraits
 from pprint import pprint
 import dataportraits.timers as timers
