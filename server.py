@@ -13,17 +13,30 @@ REDIS_PORT = os.environ.get('DS_PORT', 8899)
 RUN_PORT = os.environ.get('DS_SERVER_PORT', 8000)
 SKETCH_NAME = os.environ.get('DS_NAME')
 SKETCH_WIDTH = int(os.environ.get('DS_WIDTH'))
+# Either of these serves the dump from disk instead of Redis:
+# DS_PATH is a local .bf index, DS_HUB a Hugging Face repo to download it from.
+SKETCH_PATH = os.environ.get('DS_PATH')
+SKETCH_HUB = os.environ.get('DS_HUB')
 
 app = Flask(__name__, static_folder='./site/static', static_url_path='/static',
         template_folder='./site/templates')
-sketch = dataportraits.RedisBFSketch(REDIS_HOST, REDIS_PORT, SKETCH_NAME, SKETCH_WIDTH)
+if SKETCH_PATH:
+    sketch = dataportraits.MmapBFSketch(SKETCH_PATH, SKETCH_WIDTH, key=SKETCH_NAME)
+elif SKETCH_HUB:
+    sketch = dataportraits.MmapBFSketch.from_hub(SKETCH_HUB, key=SKETCH_NAME)
+    assert sketch.width == SKETCH_WIDTH, f"DS_WIDTH is {SKETCH_WIDTH} but {SKETCH_HUB} has width {sketch.width}"
+else:
+    sketch = dataportraits.RedisBFSketch(REDIS_HOST, REDIS_PORT, SKETCH_NAME, SKETCH_WIDTH)
 try:
     sketch_signature = repr(sketch)
     sketch_signature = sketch_signature.lstrip(os.path.expanduser("~"))
 except:
     sketch_signature = "Non Standard Install?"
 
-sketch_signature = f"{sketch_signature} ENV: {REDIS_HOST} {REDIS_PORT} {SKETCH_NAME} {SKETCH_WIDTH}"
+if SKETCH_PATH or SKETCH_HUB:
+    sketch_signature = f"{sketch_signature} ENV: {SKETCH_PATH or SKETCH_HUB} {SKETCH_NAME} {SKETCH_WIDTH}"
+else:
+    sketch_signature = f"{sketch_signature} ENV: {REDIS_HOST} {REDIS_PORT} {SKETCH_NAME} {SKETCH_WIDTH}"
 
 @app.route("/q", methods=["POST", "GET"])
 def query():
