@@ -54,6 +54,26 @@ print(report[0]['chains'][0])
 #['s import AutoTokenizer, AutoModel\ntokenizer = Auto', 'Tokenizer.from_pretrained("bert-base-uncased")\nmod', 'el = AutoModel.from_pretrained("bert-base-uncased"', ')\ninputs = tokenizer("Hello world!", return_tensor']
 ```
 
+### Querying from disk, without Redis
+
+Downloaded filters can also be queried in place, straight from the files on disk. No Redis server is
+needed and nothing is loaded into memory up front; the operating system caches whatever parts of the
+filter are being used. Answers are identical to the Redis-backed sketch.
+
+```python
+import dataportraits
+portrait = dataportraits.from_hub("mmarone/portraits-sketch-stack.50-50.bf", backend="mmap")
+# or, for files you already have: dataportraits.MmapBFSketch("path/to/name.bf")
+```
+
+The server does the same when given `DS_PATH` (a local `.bf` file) or `DS_HUB` (a Hugging Face repo):
+
+```bash
+DS_SERVER_PORT=8001 DS_HUB="mmarone/quip_20200301.25-1.bf" DS_WIDTH=25 python server.py
+```
+
+Building new filters (`add_all`, `to_file`, `to_hub`) still requires Redis.
+
 Please see our paper for details about membership testing. In particular, note the boundary and striding strategy means that not every ngram is stored - but we store enough ngrams that we can still infer whether a long sequence was part of a dataset. 
 
 ## Citing

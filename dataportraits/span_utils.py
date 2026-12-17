@@ -1,6 +1,11 @@
 import itertools
 
-def per_token_map(report, width=25):
+def per_token_map(report, width=None):
+    # A chain element at index i covers document[i : i + width], so this has to
+    # be the sketch's ngram width. Defaulting to 25 silently under-highlighted
+    # every chain on a 50-wide portrait.
+    if width is None:
+        width = report.get('width', 25)
     document = report['doc']
     counts = [0] * len(document)
     for chain in report['chain_idxs']:

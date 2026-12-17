@@ -16,6 +16,7 @@ from functools import partial
 import dataportraits.utils as utils
 import dataportraits.code_proc as code_proc
 from dataportraits import span_utils
+from dataportraits import bfmmap
 
 BFInfo = namedtuple("BFInfo", "chain_size chain_n_filters options growth bytes bits current_size error bits_per_element hashes max_entries n2")
 BF_INFO_STRUCT = "=QLLLQQQddLQB"
@@ -36,6 +37,8 @@ def check_chain(membership_tests, index, step, accumulator):
         is_member = membership_tests[index][0]
         if is_member:
             accumulator.append(index)
+        else:
+            return accumulator
         index += step
     return accumulator
 
@@ -120,32 +123,41 @@ def build_text_pipeline_fn(**kwargs):
         return results
     return pipeline
 
-def expected_strided_matches(sequence, width):
+def expected_strided_matches(sequence, width, stride=None):
     """expected_strided_matches.
     Returns the number of expected matches if `sequence` was embedded exactly once in a corpus.
     Accounts for strided n-grams and alignment issues, but doesn't account for document boundaries or false positives.
 
+    `width` sets how many ngrams the sequence contains; `stride` sets how many of
+    those the filter actually stored. They are only equal for systems like the
+    50-50 portraits, so passing stride matters for e.g. QUIP 25-1, where every
+    ngram is stored and the expectation is width times larger.
+
     :param sequence:
     :param width:
+    :param stride: spacing between stored ngrams, defaults to `width`
     """
+    if stride is None:
+        stride = width
     if len(sequence) < width:
         return 0
-    return (len(sequence) - (width - 1)) / width
+    return (len(sequence) - (width - 1)) / stride
 
-class RedisBFSketch:
+class BFSketch:
+    """Chunking, membership reports, chains and QUIP scoring over any filter.
 
-    def __init__(self, host, port, key, width):
-        self.host = host
-        self.port = port
-        self.redis_client = redis.Redis(host=host, port=port)
-        self.bf_client = self.redis_client.bf()
-        self.key = key
-        self.query_batch_size = 10000
+    Storage lives in subclasses, which provide contains_all, self_test, exists,
+    stats and __repr__.
+    """
+
+    def __init__(self, width):
         self.tokenizer = None
         self.width = width
         assert type(width) == int
-        self.self_test()
         self.text_pipeline = build_text_pipeline_fn(width=self.width, stride=1, apply_code_processor=True) #TODO expose this as a command line
+
+    def contains_all(self, items):
+        raise NotImplementedError
 
     def set_tokenizer(self, tokenizer_string):
         self.tokenizer = tokenizer_string
@@ -183,6 +195,7 @@ class RedisBFSketch:
             doc_report = {
                 'idx' : doc_num,
                 'doc' : original_document,
+                'width' : self.width,
                 'segments' : [],
                 'is_member' : [],
                 'chains' : [],
@@ -206,11 +219,9 @@ class RedisBFSketch:
                 segment_memberships = list(zip(membership_tests, segments)) # rezip, hacky
 
                 # if we have stride, use it
-                if stride != 0:
-                    doc_report['chains'], doc_report['chain_idxs'] = chain_overlaps(segment_memberships, stride)
                 # otherwise assume it is the same as width
-                else:
-                    doc_report['chains'], doc_report['chain_idxs'] = chain_overlaps(segment_memberships, self.width)
+                effective_stride = stride if stride != 0 else self.width
+                doc_report['chains'], doc_report['chain_idxs'] = chain_overlaps(segment_memberships, effective_stride)
 
                 doc_report['segments'] = segments
                 doc_report['is_member'] = [bool(i) for i in membership_tests]
@@ -225,7 +236,7 @@ class RedisBFSketch:
                 else:
                     doc_report['longest_chain'] = max(len(chain) for chain in doc_report['chain_idxs'])
                 # doc_report['expected_longest'] = math.ceil(expected_strided_matches(original_document, self.width))
-                doc_report['expected_longest'] = expected_strided_matches(original_document, self.width)
+                doc_report['expected_longest'] = expected_strided_matches(original_document, self.width, effective_stride)
 
                 doc_report['badness'] = doc_report['longest_chain'] / doc_report['expected_longest']
 
@@ -238,6 +249,22 @@ class RedisBFSketch:
         report['quote_text'] = span_utils.format_chains(report, lambda num_quotes : "[" * num_quotes, lambda num_quotes : "]" * num_quotes)
         return report['quote_text']
 
+    def contains(self, item):
+        return self.contains_all([item])[0]
+
+
+class RedisBFSketch(BFSketch):
+
+    def __init__(self, host, port, key, width):
+        self.host = host
+        self.port = port
+        self.redis_client = redis.Redis(host=host, port=port)
+        self.bf_client = self.redis_client.bf()
+        self.key = key
+        self.query_batch_size = 10000
+        super().__init__(width)
+        self.self_test()
+
     def add_all(self, ngrams_to_add):
         # This is very slow due to overhead
         # with sending and parsing redis responses. 
@@ -246,9 +273,6 @@ class RedisBFSketch:
         # hiredis (pip install redis[hiredis]) also helps
         self.bf_client.madd(self.key, *ngrams_to_add)
         return
-
-    def contains(self, item):
-        return self.contains_all([item])[0]
 
     def contains_all(self, items):
         self.exists()
@@ -521,6 +545,66 @@ class RedisBFSketch:
         size_in_gb = stats.bytes / (1024 ** 3)
         dir = self.redis_client.config_get('dir')['dir']
         return f"{dir}@{self.host}:{self.port} [{self.key}] [{stats.current_size} elements] [{size_in_gb:.2f} GiB]"
+
+
+class MmapBFSketch(BFSketch):
+    """Answers from a dump on disk (what to_file writes) without a Redis server.
+
+    Read-only, and bit-identical to RedisBFSketch on the same dump. The files
+    are memory mapped, so the OS page cache decides how much of the filter is
+    held in RAM.
+    """
+
+    def __init__(self, path, width=None, key=None, **filter_kwargs):
+        self.path = path
+        self.filter = bfmmap.open_filter(path, **filter_kwargs)
+        # Current-format indexes record width and key; legacy .idx files do not.
+        metadata = self.filter.layout.metadata
+        if width is None:
+            width = metadata.get('width')
+        assert width is not None, f"{path} does not record its width, so pass one"
+        if 'width' in metadata:
+            assert width == metadata['width'], f"Width was {width} but metadata said it should be {metadata['width']}"
+        self.key = key or metadata.get('key') or os.path.basename(path)
+        super().__init__(width)
+        self.self_test()
+
+    @classmethod
+    def from_file(cls, path, width=None, key=None):
+        return cls(path, width=width, key=key)
+
+    @classmethod
+    def from_hub(cls, hf_hub_path, key=None, verbose=False):
+        path = huggingface_hub.snapshot_download(hf_hub_path)
+        bf_files = [f for f in os.listdir(path) if f.endswith('.bf')]
+        assert len(bf_files) == 1, "Multiple .bf files were found, hf repo might be broken"
+
+        if verbose:
+            print(path, file=sys.stderr)
+
+        return cls(os.path.join(path, bf_files[0]), key=key)
+
+    def contains_all(self, items):
+        # a list of bools, like the 0/1 list BF.MEXISTS gives RedisBFSketch
+        return self.filter.contains_all(items).tolist()
+
+    def self_test(self):
+        self.exists()
+
+    def exists(self):
+        for part, _ in self.filter.layout.parts:
+            assert os.path.exists(part), f"Dump part `{part}` is missing"
+
+    def stats(self):
+        # BF_INFO_STRUCT is the chain header plus one link: the first bytes of
+        # the dump, the same bytes BF.SCANDUMP returns for cursor 0.
+        with open(self.filter.layout.parts[0][0], 'rb') as f:
+            return BFInfo._make(struct.unpack(BF_INFO_STRUCT, f.read(struct.calcsize(BF_INFO_STRUCT))))
+
+    def __repr__(self):
+        stats = self.stats()
+        size_in_gb = stats.bytes / (1024 ** 3)
+        return f"{self.path} [{self.key}] [{stats.current_size} elements] [{size_in_gb:.2f} GiB]"
 
 if __name__ == '__main__':
     text = "The scientist named the population, after their distinctive horn, Ovid’s Unicorn. These four-horned, silver-white unicorns were previously unknown to science."

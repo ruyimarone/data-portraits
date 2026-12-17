@@ -70,9 +70,9 @@ Using `jq` to filter some of the extra information to make the output more reada
 ```
 [
   {
-    "badness": 25,
+    "badness": 1,
     "doc": "A Bloom filter is a space-efficient probabilistic data structure, conceived by Burton Howard Bloom in 1970, that is used to test whether an element is a member of a set. False positive matches are possible, but false negatives are not",
-    "expected_longest": 8.4,
+    "expected_longest": 210,
     "idx": 0,
     "longest_chain": 210,
     "quip_report": {
@@ -87,7 +87,7 @@ Using `jq` to filter some of the extra information to make the output more reada
   {
     "badness": 0,
     "doc": ".tes eht ni stnemele fo rebmun ro ezis eht fo tnednepedni ,ytilibaborp evitisop eslaf %1 a rof deriuqer era tnemele rep stib 01 naht rewef ,yllareneg eroM",
-    "expected_longest": 5.2,
+    "expected_longest": 130,
     "idx": 1,
     "longest_chain": 0,
     "quip_report": {
@@ -100,9 +100,9 @@ Using `jq` to filter some of the extra information to make the output more reada
     "sketch_signature": "src/datasketches-dev/instances/2024-10-13_18-25-32_9748@localhost:8899 [quip_20200301.25-1.bf] [12693299532 elements] [21.76 GiB] ENV: localhost 8899 quip_20200301.25-1.bf 25"
   },
   {
-    "badness": 9.523809523809524,
+    "badness": 0.38095238095238093,
     "doc": "Testcase for data portraits as follows: A Bloom filter is a space-efficient probabilistic data structure. END PORTRAITS TEST CASE",
-    "expected_longest": 4.2,
+    "expected_longest": 105,
     "idx": 2,
     "longest_chain": 40,
     "quip_report": {
@@ -115,9 +115,9 @@ Using `jq` to filter some of the extra information to make the output more reada
     "sketch_signature": "src/datasketches-dev/instances/2024-10-13_18-25-32_9748@localhost:8899 [quip_20200301.25-1.bf] [12693299532 elements] [21.76 GiB] ENV: localhost 8899 quip_20200301.25-1.bf 25"
   },
   {
-    "badness": 3.2142857142857144,
+    "badness": 0.12857142857142856,
     "doc": "The ninth floor of the Miami-Dade pretrial detention facility is dubbed the \"forgotten floor.\"",
-    "expected_longest": 2.8,
+    "expected_longest": 70,
     "idx": 3,
     "longest_chain": 9,
     "quip_report": {

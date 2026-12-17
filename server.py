@@ -1,5 +1,5 @@
 import os
-from flask import Flask, jsonify, send_from_directory, request, escape, render_template
+from flask import Flask, jsonify, send_from_directory, request, render_template
 import dataportraits
 from pprint import pprint
 import dataportraits.timers as timers
@@ -7,38 +7,42 @@ import time
 import json
 import random
 import spacy_alignments as tokenizations
-import datetime
 
 REDIS_HOST = os.environ.get('DS_HOST', 'localhost')
 REDIS_PORT = os.environ.get('DS_PORT', 8899)
 RUN_PORT = os.environ.get('DS_SERVER_PORT', 8000)
 SKETCH_NAME = os.environ.get('DS_NAME')
 SKETCH_WIDTH = int(os.environ.get('DS_WIDTH'))
+# Either of these serves the dump from disk instead of Redis:
+# DS_PATH is a local .bf index, DS_HUB a Hugging Face repo to download it from.
+SKETCH_PATH = os.environ.get('DS_PATH')
+SKETCH_HUB = os.environ.get('DS_HUB')
 
 app = Flask(__name__, static_folder='./site/static', static_url_path='/static',
         template_folder='./site/templates')
-sketch = dataportraits.RedisBFSketch(REDIS_HOST, REDIS_PORT, SKETCH_NAME, SKETCH_WIDTH)
+if SKETCH_PATH:
+    sketch = dataportraits.MmapBFSketch(SKETCH_PATH, SKETCH_WIDTH, key=SKETCH_NAME)
+elif SKETCH_HUB:
+    sketch = dataportraits.MmapBFSketch.from_hub(SKETCH_HUB, key=SKETCH_NAME)
+    assert sketch.width == SKETCH_WIDTH, f"DS_WIDTH is {SKETCH_WIDTH} but {SKETCH_HUB} has width {sketch.width}"
+else:
+    sketch = dataportraits.RedisBFSketch(REDIS_HOST, REDIS_PORT, SKETCH_NAME, SKETCH_WIDTH)
 try:
     sketch_signature = repr(sketch)
     sketch_signature = sketch_signature.lstrip(os.path.expanduser("~"))
 except:
     sketch_signature = "Non Standard Install?"
 
-sketch_signature = f"{sketch_signature} ENV: {REDIS_HOST} {REDIS_PORT} {SKETCH_NAME} {SKETCH_WIDTH}"
+if SKETCH_PATH or SKETCH_HUB:
+    sketch_signature = f"{sketch_signature} ENV: {SKETCH_PATH or SKETCH_HUB} {SKETCH_NAME} {SKETCH_WIDTH}"
+else:
+    sketch_signature = f"{sketch_signature} ENV: {REDIS_HOST} {REDIS_PORT} {SKETCH_NAME} {SKETCH_WIDTH}"
 
-MAX_LOG = 10000
 @app.route("/q", methods=["POST", "GET"])
 def query():
     results = []
     if 'document' in request.json:
         docs = [request.json['document']]
-        # logging
-        log_stamp = datetime.datetime.now().strftime("log-%Y-%m-%d")
-        num_logged = sketch.redis_client.lpush(log_stamp, docs[0])
-        if num_logged > MAX_LOG:
-            sketch.redis_client.ltrim(log_stamp, -MAX_LOG, -1)
-
-        # end logging
         with timers.Timer("Get Report") as t:
             report = sketch.contains_from_text(docs, sort_chains_by_length=True)[0]
         print(report['doc'])
