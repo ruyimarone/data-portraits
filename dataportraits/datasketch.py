@@ -122,17 +122,25 @@ def build_text_pipeline_fn(**kwargs):
         return results
     return pipeline
 
-def expected_strided_matches(sequence, width):
+def expected_strided_matches(sequence, width, stride=None):
     """expected_strided_matches.
     Returns the number of expected matches if `sequence` was embedded exactly once in a corpus.
     Accounts for strided n-grams and alignment issues, but doesn't account for document boundaries or false positives.
 
+    `width` sets how many ngrams the sequence contains; `stride` sets how many of
+    those the filter actually stored. They are only equal for systems like the
+    50-50 portraits, so passing stride matters for e.g. QUIP 25-1, where every
+    ngram is stored and the expectation is width times larger.
+
     :param sequence:
     :param width:
+    :param stride: spacing between stored ngrams, defaults to `width`
     """
+    if stride is None:
+        stride = width
     if len(sequence) < width:
         return 0
-    return (len(sequence) - (width - 1)) / width
+    return (len(sequence) - (width - 1)) / stride
 
 class RedisBFSketch:
 
@@ -208,11 +216,9 @@ class RedisBFSketch:
                 segment_memberships = list(zip(membership_tests, segments)) # rezip, hacky
 
                 # if we have stride, use it
-                if stride != 0:
-                    doc_report['chains'], doc_report['chain_idxs'] = chain_overlaps(segment_memberships, stride)
                 # otherwise assume it is the same as width
-                else:
-                    doc_report['chains'], doc_report['chain_idxs'] = chain_overlaps(segment_memberships, self.width)
+                effective_stride = stride if stride != 0 else self.width
+                doc_report['chains'], doc_report['chain_idxs'] = chain_overlaps(segment_memberships, effective_stride)
 
                 doc_report['segments'] = segments
                 doc_report['is_member'] = [bool(i) for i in membership_tests]
@@ -227,7 +233,7 @@ class RedisBFSketch:
                 else:
                     doc_report['longest_chain'] = max(len(chain) for chain in doc_report['chain_idxs'])
                 # doc_report['expected_longest'] = math.ceil(expected_strided_matches(original_document, self.width))
-                doc_report['expected_longest'] = expected_strided_matches(original_document, self.width)
+                doc_report['expected_longest'] = expected_strided_matches(original_document, self.width, effective_stride)
 
                 doc_report['badness'] = doc_report['longest_chain'] / doc_report['expected_longest']
 
