@@ -7,7 +7,6 @@ import time
 import json
 import random
 import spacy_alignments as tokenizations
-import datetime
 
 REDIS_HOST = os.environ.get('DS_HOST', 'localhost')
 REDIS_PORT = os.environ.get('DS_PORT', 8899)
@@ -26,19 +25,11 @@ except:
 
 sketch_signature = f"{sketch_signature} ENV: {REDIS_HOST} {REDIS_PORT} {SKETCH_NAME} {SKETCH_WIDTH}"
 
-MAX_LOG = 10000
 @app.route("/q", methods=["POST", "GET"])
 def query():
     results = []
     if 'document' in request.json:
         docs = [request.json['document']]
-        # logging
-        log_stamp = datetime.datetime.now().strftime("log-%Y-%m-%d")
-        num_logged = sketch.redis_client.lpush(log_stamp, docs[0])
-        if num_logged > MAX_LOG:
-            sketch.redis_client.ltrim(log_stamp, -MAX_LOG, -1)
-
-        # end logging
         with timers.Timer("Get Report") as t:
             report = sketch.contains_from_text(docs, sort_chains_by_length=True)[0]
         print(report['doc'])
